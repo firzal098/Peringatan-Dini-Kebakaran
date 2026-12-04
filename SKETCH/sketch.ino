@@ -1,12 +1,25 @@
 #include <Arduino.h>
 #include <DHT.h>
+#include <OneWire.h>
+#include <DallasTemperature.h>
 
-// GPIO 34 is input-only (ADC1_CH6) on ESP32, ideal for analog sensors even with Wi-Fi active.
-constexpr uint8_t SOIL_PIN = 34;
+// Sensor pins
 constexpr uint8_t DHT_PIN = 4;
 constexpr uint8_t DHT_TYPE = DHT22;
+// GPIO 34 and 35 are input-only ADC1 pins on ESP32, safe to use alongside Wi-Fi.
+constexpr uint8_t MQ2_PIN = 34;
+constexpr uint8_t SOIL_PIN = 35;
+// RX2 on standard ESP32 DevKit corresponds to GPIO 16.
+constexpr uint8_t DS18B20_PIN = 16;
+
+// Status LED pins
+constexpr uint8_t LED_GREEN_PIN = 18;
+constexpr uint8_t LED_YELLOW_PIN = 19;
+constexpr uint8_t LED_RED_PIN = 21;
+
+// Sampling and timing intervals
 constexpr uint8_t SAMPLE_COUNT = 16;
-// DHT22 requires at least 2000 ms between reads.
+// 2000 ms satisfies both the DHT22 2 s minimum interval and DS18B20 12-bit conversion (750 ms).
 constexpr unsigned long READ_INTERVAL_MS = 2000;
 
 // Capacitive soil sensor outputs HIGHER raw values when dry and LOWER values when wet.
@@ -14,16 +27,38 @@ constexpr unsigned long READ_INTERVAL_MS = 2000;
 constexpr int DRY_RAW_VALUE = 3000;
 constexpr int WET_RAW_VALUE = 1200;
 
-DHT dht(DHT_PIN, DHT_TYPE);
+// Non-blocking blink half-periods
+constexpr unsigned long LED_GREEN_INTERVAL_MS = 150;   // Fast blink
+constexpr unsigned long LED_YELLOW_INTERVAL_MS = 450;  // Medium blink
+constexpr unsigned long LED_RED_INTERVAL_MS = 1000;    // Slow blink
 
-void readSoilSensor(int& outRaw, uint32_t& outMilliVolts) {
+struct LedBlinker {
+    uint8_t pin;
+    unsigned long intervalMs;
+    unsigned long lastToggleMs;
+    bool state;
+};
+
+DHT dht(DHT_PIN, DHT_TYPE);
+OneWire oneWire(DS18B20_PIN);
+DallasTemperature ds18b20(&oneWire);
+
+LedBlinker leds[] = {
+    {LED_GREEN_PIN, LED_GREEN_INTERVAL_MS, 0, false},
+    {LED_YELLOW_PIN, LED_YELLOW_INTERVAL_MS, 0, false},
+    {LED_RED_PIN, LED_RED_INTERVAL_MS, 0, false},
+};
+
+unsigned long lastSensorReadMs = 0;
+
+void readAnalogAveraged(uint8_t pin, int& outRaw, uint32_t& outMilliVolts) {
     long rawSum = 0;
     uint64_t mvSum = 0;
 
     for (uint8_t i = 0; i < SAMPLE_COUNT; ++i) {
-        rawSum += analogRead(SOIL_PIN);
-        mvSum += analogReadMilliVolts(SOIL_PIN);
-        delay(5);
+        rawSum += analogRead(pin);
+        mvSum += analogReadMilliVolts(pin);
+        delayMicroseconds(200);
     }
 
     outRaw = static_cast<int>(rawSum / SAMPLE_COUNT);
@@ -38,6 +73,11 @@ int rawToMoisturePercent(int raw) {
     return static_cast<int>(constrain(percent, 0L, 100L));
 }
 
+int rawToPercent(int raw) {
+    long percent = map(raw, 0, 4095, 0, 100);
+    return static_cast<int>(constrain(percent, 0L, 100L));
+}
+
 bool readDht22(float& outTempC, float& outHumidity) {
     float humidity = dht.readHumidity();
     float tempC = dht.readTemperature();
@@ -49,38 +89,106 @@ bool readDht22(float& outTempC, float& outHumidity) {
     return true;
 }
 
+bool readDs18b20(float& outTempC) {
+    float tempC = ds18b20.getTempCByIndex(0);
+    // Start next conversion asynchronously so the loop never blocks for 750 ms.
+    ds18b20.requestTemperatures();
+    if (tempC == DEVICE_DISCONNECTED_C || isnan(tempC)) {
+        return false;
+    }
+    outTempC = tempC;
+    return true;
+}
+
+void updateLeds(unsigned long now) {
+    for (auto& led : leds) {
+        if (now - led.lastToggleMs >= led.intervalMs) {
+            led.lastToggleMs = now;
+            led.state = !led.state;
+            digitalWrite(led.pin, led.state ? HIGH : LOW);
+        }
+    }
+}
+
+void readAndPrintSensors() {
+    float dhtTempC = 0.0f;
+    float dhtHumidity = 0.0f;
+    bool dhtOk = readDht22(dhtTempC, dhtHumidity);
+
+    float dsTempC = 0.0f;
+    bool dsOk = readDs18b20(dsTempC);
+
+    int mq2Raw = 0;
+    uint32_t mq2Mv = 0;
+    readAnalogAveraged(MQ2_PIN, mq2Raw, mq2Mv);
+    int mq2Percent = rawToPercent(mq2Raw);
+
+    int soilRaw = 0;
+    uint32_t soilMv = 0;
+    readAnalogAveraged(SOIL_PIN, soilRaw, soilMv);
+    int soilMoisture = rawToMoisturePercent(soilRaw);
+
+    Serial.println("--------------------------------------------------");
+    if (dhtOk) {
+        Serial.printf("DHT22   (GPIO %u)  -> Temp: %.1f C | Humidity: %.1f %%\n",
+                      DHT_PIN, dhtTempC, dhtHumidity);
+    } else {
+        Serial.printf("DHT22   (GPIO %u)  -> Read failed (check wiring/pull-up)\n", DHT_PIN);
+    }
+
+    if (dsOk) {
+        Serial.printf("DS18B20 (RX2/%u)  -> Temp: %.2f C\n", DS18B20_PIN, dsTempC);
+    } else {
+        Serial.printf("DS18B20 (RX2/%u)  -> Read failed (check wiring/4.7k pull-up)\n", DS18B20_PIN);
+    }
+
+    Serial.printf("MQ-2    (GPIO %u) -> Raw: %4d | Voltage: %.2f V | Level: %3d%%\n",
+                  MQ2_PIN, mq2Raw, mq2Mv / 1000.0f, mq2Percent);
+    Serial.printf("Soil    (GPIO %u) -> Raw: %4d | Voltage: %.2f V | Moisture: %3d%%\n",
+                  SOIL_PIN, soilRaw, soilMv / 1000.0f, soilMoisture);
+}
+
 void setup() {
     Serial.begin(115200);
     delay(300);
 
+    for (const auto& led : leds) {
+        pinMode(led.pin, OUTPUT);
+        digitalWrite(led.pin, LOW);
+    }
+
     analogReadResolution(12);
+    analogSetPinAttenuation(MQ2_PIN, ADC_11db);
     analogSetPinAttenuation(SOIL_PIN, ADC_11db);
+
     dht.begin();
+    ds18b20.begin();
+    ds18b20.setWaitForConversion(false);
+    ds18b20.requestTemperatures();
+
+    unsigned long now = millis();
+    lastSensorReadMs = now;
+    for (auto& led : leds) {
+        led.lastToggleMs = now;
+    }
 
     Serial.println();
-    Serial.println("Soil Sensor (GPIO 34) + DHT22 (GPIO 4)");
+    Serial.println("ESP32 Sensor Monitor + 3 Status LEDs");
+    Serial.printf("Pins -> DHT22: GPIO %u | MQ-2: GPIO %u | Soil: GPIO %u | DS18B20: RX2 (GPIO %u)\n",
+                  DHT_PIN, MQ2_PIN, SOIL_PIN, DS18B20_PIN);
+    Serial.printf("LEDs -> Green: GPIO %u (%lums) | Yellow: GPIO %u (%lums) | Red: GPIO %u (%lums)\n",
+                  LED_GREEN_PIN, LED_GREEN_INTERVAL_MS,
+                  LED_YELLOW_PIN, LED_YELLOW_INTERVAL_MS,
+                  LED_RED_PIN, LED_RED_INTERVAL_MS);
     Serial.printf("Soil Calibration -> Dry: %d | Wet: %d\n", DRY_RAW_VALUE, WET_RAW_VALUE);
 }
 
 void loop() {
-    int raw = 0;
-    uint32_t milliVolts = 0;
-    readSoilSensor(raw, milliVolts);
+    unsigned long now = millis();
+    updateLeds(now);
 
-    int moisturePercent = rawToMoisturePercent(raw);
-    float voltage = milliVolts / 1000.0f;
-
-    float tempC = 0.0f;
-    float humidity = 0.0f;
-    bool dhtOk = readDht22(tempC, humidity);
-
-    Serial.printf("Soil -> Raw: %4d | Voltage: %.2f V | Moisture: %3d%%  ||  ",
-                  raw, voltage, moisturePercent);
-    if (dhtOk) {
-        Serial.printf("DHT22 -> Temp: %.1f C | Humidity: %.1f %%\n", tempC, humidity);
-    } else {
-        Serial.println("DHT22 -> Read failed (check wiring/pull-up)");
+    if (now - lastSensorReadMs >= READ_INTERVAL_MS) {
+        lastSensorReadMs = now;
+        readAndPrintSensors();
     }
-
-    delay(READ_INTERVAL_MS);
 }

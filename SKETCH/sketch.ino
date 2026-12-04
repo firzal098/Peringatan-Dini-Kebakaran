@@ -12,10 +12,11 @@ constexpr uint8_t SOIL_PIN = 35;
 // RX2 on standard ESP32 DevKit corresponds to GPIO 16.
 constexpr uint8_t DS18B20_PIN = 16;
 
-// Status LED pins
+// Status LED and buzzer pins
 constexpr uint8_t LED_GREEN_PIN = 18;
 constexpr uint8_t LED_YELLOW_PIN = 19;
 constexpr uint8_t LED_RED_PIN = 21;
+constexpr uint8_t BUZZER_PIN = 22;
 
 // Sampling and timing intervals
 constexpr uint8_t SAMPLE_COUNT = 16;
@@ -31,6 +32,11 @@ constexpr int WET_RAW_VALUE = 1200;
 constexpr unsigned long LED_GREEN_INTERVAL_MS = 150;   // Fast blink
 constexpr unsigned long LED_YELLOW_INTERVAL_MS = 450;  // Medium blink
 constexpr unsigned long LED_RED_INTERVAL_MS = 1000;    // Slow blink
+
+// Non-blocking buzzer settings
+constexpr unsigned int BUZZER_FREQ_HZ = 1000;
+constexpr unsigned long BUZZER_ON_MS = 200;
+constexpr unsigned long BUZZER_OFF_MS = 1000;
 
 struct LedBlinker {
     uint8_t pin;
@@ -50,6 +56,8 @@ LedBlinker leds[] = {
 };
 
 unsigned long lastSensorReadMs = 0;
+unsigned long lastBuzzerToggleMs = 0;
+bool buzzerActive = false;
 
 void readAnalogAveraged(uint8_t pin, int& outRaw, uint32_t& outMilliVolts) {
     long rawSum = 0;
@@ -110,6 +118,21 @@ void updateLeds(unsigned long now) {
     }
 }
 
+void updateBuzzer(unsigned long now) {
+    if (buzzerActive) {
+        if (now - lastBuzzerToggleMs >= BUZZER_ON_MS) {
+            noTone(BUZZER_PIN);
+            digitalWrite(BUZZER_PIN, LOW);
+            buzzerActive = false;
+            lastBuzzerToggleMs = now;
+        }
+    } else if (now - lastBuzzerToggleMs >= BUZZER_OFF_MS) {
+        tone(BUZZER_PIN, BUZZER_FREQ_HZ);
+        buzzerActive = true;
+        lastBuzzerToggleMs = now;
+    }
+}
+
 void readAndPrintSensors() {
     float dhtTempC = 0.0f;
     float dhtHumidity = 0.0f;
@@ -156,6 +179,8 @@ void setup() {
         pinMode(led.pin, OUTPUT);
         digitalWrite(led.pin, LOW);
     }
+    pinMode(BUZZER_PIN, OUTPUT);
+    digitalWrite(BUZZER_PIN, LOW);
 
     analogReadResolution(12);
     analogSetPinAttenuation(MQ2_PIN, ADC_11db);
@@ -168,24 +193,28 @@ void setup() {
 
     unsigned long now = millis();
     lastSensorReadMs = now;
+    lastBuzzerToggleMs = now;
     for (auto& led : leds) {
         led.lastToggleMs = now;
     }
 
     Serial.println();
-    Serial.println("ESP32 Sensor Monitor + 3 Status LEDs");
+    Serial.println("ESP32 Sensor Monitor + 3 Status LEDs + Buzzer");
     Serial.printf("Pins -> DHT22: GPIO %u | MQ-2: GPIO %u | Soil: GPIO %u | DS18B20: RX2 (GPIO %u)\n",
                   DHT_PIN, MQ2_PIN, SOIL_PIN, DS18B20_PIN);
     Serial.printf("LEDs -> Green: GPIO %u (%lums) | Yellow: GPIO %u (%lums) | Red: GPIO %u (%lums)\n",
                   LED_GREEN_PIN, LED_GREEN_INTERVAL_MS,
                   LED_YELLOW_PIN, LED_YELLOW_INTERVAL_MS,
                   LED_RED_PIN, LED_RED_INTERVAL_MS);
+    Serial.printf("Buzzer -> GPIO %u (%u Hz, %lums on / %lums off)\n",
+                  BUZZER_PIN, BUZZER_FREQ_HZ, BUZZER_ON_MS, BUZZER_OFF_MS);
     Serial.printf("Soil Calibration -> Dry: %d | Wet: %d\n", DRY_RAW_VALUE, WET_RAW_VALUE);
 }
 
 void loop() {
     unsigned long now = millis();
     updateLeds(now);
+    updateBuzzer(now);
 
     if (now - lastSensorReadMs >= READ_INTERVAL_MS) {
         lastSensorReadMs = now;

@@ -5,9 +5,11 @@
 #include <OneWire.h>
 #include <DallasTemperature.h>
 #include <atomic>
+#include <cctype>
+#include <cstring>
 #include <stdio.h>
 
-// Wi-Fi & MQTT configuration (update WIFI_SSID and WIFI_PASSWORD before flashing)
+// Wi-Fi & MQTT configuration (update WIFI_SSID and WIFI_PASSWORD locally before flashing)
 constexpr const char* WIFI_SSID = "NAMA_WIFI_ANDA";
 constexpr const char* WIFI_PASSWORD = "PASSWORD_WIFI_ANDA";
 constexpr unsigned long WIFI_RETRY_INTERVAL_MS = 10000;
@@ -15,6 +17,7 @@ constexpr unsigned long WIFI_RETRY_INTERVAL_MS = 10000;
 constexpr const char* MQTT_BROKER_URI = "mqtt://broker.hivemq.com:1883";
 constexpr const char* DEVICE_ID = "ESP32_HW_NODE_01";
 constexpr const char* TOPIC_TELEMETRY = "testarossas_vanguard/fire/karhutla/hw/telemetry";
+constexpr const char* TOPIC_CONTROL = "testarossas_vanguard/fire/karhutla/hw/control";
 
 // Sensor pins
 constexpr uint8_t DHT_PIN = 4;
@@ -41,36 +44,34 @@ constexpr unsigned long READ_INTERVAL_MS = 2000;
 constexpr int DRY_RAW_VALUE = 4000;
 constexpr int WET_RAW_VALUE = 1300;
 
-// Non-blocking blink half-periods
-constexpr unsigned long LED_GREEN_INTERVAL_MS = 150;   // Fast blink
-constexpr unsigned long LED_YELLOW_INTERVAL_MS = 450;  // Medium blink
-constexpr unsigned long LED_RED_INTERVAL_MS = 1000;    // Slow blink
-
-// Non-blocking buzzer settings
+// Non-blocking blink and buzzer intervals
+constexpr unsigned long LED_BLINK_INTERVAL_MS = 400;
 constexpr unsigned int BUZZER_FREQ_HZ = 1000;
-constexpr unsigned long BUZZER_ON_MS = 200;
-constexpr unsigned long BUZZER_OFF_MS = 1000;
+constexpr unsigned long BUZZER_SMOLDER_ON_MS = 400;
+constexpr unsigned long BUZZER_SMOLDER_OFF_MS = 400;
 
-struct LedBlinker {
-    uint8_t pin;
-    unsigned long intervalMs;
-    unsigned long lastToggleMs;
-    bool state;
+enum class RiskState : uint8_t {
+    AMAN = 0,
+    RENDAH = 1,
+    SEDANG = 2,
+    SMOLDERING = 3,
+    EXTREME = 4,
 };
 
 DHT dht(DHT_PIN, DHT_TYPE);
 OneWire oneWire(DS18B20_PIN);
 DallasTemperature ds18b20(&oneWire);
 
-LedBlinker leds[] = {
-    {LED_GREEN_PIN, LED_GREEN_INTERVAL_MS, 0, false},
-    {LED_YELLOW_PIN, LED_YELLOW_INTERVAL_MS, 0, false},
-    {LED_RED_PIN, LED_RED_INTERVAL_MS, 0, false},
-};
-
 unsigned long lastSensorReadMs = 0;
+unsigned long lastYellowBlinkMs = 0;
+unsigned long lastRedBlinkMs = 0;
 unsigned long lastBuzzerToggleMs = 0;
+bool yellowBlinkState = false;
+bool redBlinkState = false;
 bool buzzerActive = false;
+
+std::atomic<uint8_t> targetRiskState{static_cast<uint8_t>(RiskState::AMAN)};
+RiskState appliedRiskState = RiskState::AMAN;
 
 esp_mqtt_client_handle_t mqttClient = nullptr;
 bool mqttStarted = false;
@@ -128,45 +129,261 @@ bool readDs18b20(float& outTempC) {
     return true;
 }
 
-void updateLeds(unsigned long now) {
-    for (auto& led : leds) {
-        if (now - led.lastToggleMs >= led.intervalMs) {
-            led.lastToggleMs = now;
-            led.state = !led.state;
-            digitalWrite(led.pin, led.state ? HIGH : LOW);
+const char* riskStateName(RiskState state) {
+    switch (state) {
+        case RiskState::AMAN:       return "aman";
+        case RiskState::RENDAH:     return "rendah";
+        case RiskState::SEDANG:     return "sedang";
+        case RiskState::SMOLDERING: return "smoldering";
+        case RiskState::EXTREME:    return "extreme";
+        default:                    return "unknown";
+    }
+}
+
+const char* riskStateOutputSummary(RiskState state) {
+    switch (state) {
+        case RiskState::AMAN:       return "Hijau: KONSISTEN | Kuning: OFF | Merah: OFF | Buzzer: OFF";
+        case RiskState::RENDAH:     return "Hijau: KONSISTEN | Kuning: BERKEDIP | Merah: OFF | Buzzer: OFF";
+        case RiskState::SEDANG:     return "Hijau: OFF | Kuning: KONSISTEN | Merah: OFF | Buzzer: OFF";
+        case RiskState::SMOLDERING: return "Hijau: OFF | Kuning: KONSISTEN | Merah: BERKEDIP | Buzzer: NYALA";
+        case RiskState::EXTREME:    return "Hijau: OFF | Kuning: OFF | Merah: KONSISTEN | Buzzer: NYALA";
+        default:                    return "Unknown";
+    }
+}
+
+void enterRiskState(RiskState state, unsigned long now) {
+    noTone(BUZZER_PIN);
+    digitalWrite(BUZZER_PIN, LOW);
+    buzzerActive = false;
+    yellowBlinkState = false;
+    redBlinkState = false;
+    lastYellowBlinkMs = now;
+    lastRedBlinkMs = now;
+    lastBuzzerToggleMs = now;
+    appliedRiskState = state;
+
+    switch (state) {
+        case RiskState::AMAN:
+            digitalWrite(LED_GREEN_PIN, HIGH);
+            digitalWrite(LED_YELLOW_PIN, LOW);
+            digitalWrite(LED_RED_PIN, LOW);
+            break;
+        case RiskState::RENDAH:
+            digitalWrite(LED_GREEN_PIN, HIGH);
+            yellowBlinkState = true;
+            digitalWrite(LED_YELLOW_PIN, HIGH);
+            digitalWrite(LED_RED_PIN, LOW);
+            break;
+        case RiskState::SEDANG:
+            digitalWrite(LED_GREEN_PIN, LOW);
+            digitalWrite(LED_YELLOW_PIN, HIGH);
+            digitalWrite(LED_RED_PIN, LOW);
+            break;
+        case RiskState::SMOLDERING:
+            digitalWrite(LED_GREEN_PIN, LOW);
+            digitalWrite(LED_YELLOW_PIN, HIGH);
+            redBlinkState = true;
+            digitalWrite(LED_RED_PIN, HIGH);
+            tone(BUZZER_PIN, BUZZER_FREQ_HZ);
+            buzzerActive = true;
+            break;
+        case RiskState::EXTREME:
+            digitalWrite(LED_GREEN_PIN, LOW);
+            digitalWrite(LED_YELLOW_PIN, LOW);
+            digitalWrite(LED_RED_PIN, HIGH);
+            tone(BUZZER_PIN, BUZZER_FREQ_HZ);
+            buzzerActive = true;
+            break;
+    }
+
+    Serial.printf("[RISK] Status aktif -> %s | %s\n",
+                  riskStateName(state),
+                  riskStateOutputSummary(state));
+}
+
+void applyRiskOutputs(unsigned long now) {
+    RiskState nextState = static_cast<RiskState>(targetRiskState.load());
+    if (nextState != appliedRiskState) {
+        enterRiskState(nextState, now);
+        return;
+    }
+
+    if (appliedRiskState == RiskState::RENDAH) {
+        if (now - lastYellowBlinkMs >= LED_BLINK_INTERVAL_MS) {
+            lastYellowBlinkMs = now;
+            yellowBlinkState = !yellowBlinkState;
+            digitalWrite(LED_YELLOW_PIN, yellowBlinkState ? HIGH : LOW);
+        }
+    } else if (appliedRiskState == RiskState::SMOLDERING) {
+        if (now - lastRedBlinkMs >= LED_BLINK_INTERVAL_MS) {
+            lastRedBlinkMs = now;
+            redBlinkState = !redBlinkState;
+            digitalWrite(LED_RED_PIN, redBlinkState ? HIGH : LOW);
+        }
+        if (buzzerActive) {
+            if (now - lastBuzzerToggleMs >= BUZZER_SMOLDER_ON_MS) {
+                noTone(BUZZER_PIN);
+                digitalWrite(BUZZER_PIN, LOW);
+                buzzerActive = false;
+                lastBuzzerToggleMs = now;
+            }
+        } else if (now - lastBuzzerToggleMs >= BUZZER_SMOLDER_OFF_MS) {
+            tone(BUZZER_PIN, BUZZER_FREQ_HZ);
+            buzzerActive = true;
+            lastBuzzerToggleMs = now;
         }
     }
 }
 
-void updateBuzzer(unsigned long now) {
-    if (buzzerActive) {
-        if (now - lastBuzzerToggleMs >= BUZZER_ON_MS) {
-            noTone(BUZZER_PIN);
-            digitalWrite(BUZZER_PIN, LOW);
-            buzzerActive = false;
-            lastBuzzerToggleMs = now;
+bool equalsIgnoreCase(const char* a, const char* b) {
+    if (a == nullptr || b == nullptr) {
+        return false;
+    }
+    while (*a != '\0' && *b != '\0') {
+        if (tolower(static_cast<unsigned char>(*a)) != tolower(static_cast<unsigned char>(*b))) {
+            return false;
         }
-    } else if (now - lastBuzzerToggleMs >= BUZZER_OFF_MS) {
-        tone(BUZZER_PIN, BUZZER_FREQ_HZ);
-        buzzerActive = true;
-        lastBuzzerToggleMs = now;
+        ++a;
+        ++b;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+bool extractJsonStringField(const char* json, const char* key, char* outBuf, size_t outSize) {
+    if (json == nullptr || key == nullptr || outBuf == nullptr || outSize == 0) {
+        return false;
+    }
+    char pattern[64];
+    snprintf(pattern, sizeof(pattern), "\"%s\"", key);
+    const char* keyPos = strstr(json, pattern);
+    if (keyPos == nullptr) {
+        return false;
+    }
+    const char* p = keyPos + strlen(pattern);
+    while (*p != '\0' && isspace(static_cast<unsigned char>(*p))) {
+        ++p;
+    }
+    if (*p != ':') {
+        return false;
+    }
+    ++p;
+    while (*p != '\0' && isspace(static_cast<unsigned char>(*p))) {
+        ++p;
+    }
+    if (*p != '"') {
+        return false;
+    }
+    ++p;
+    size_t idx = 0;
+    while (*p != '\0' && *p != '"' && idx + 1 < outSize) {
+        outBuf[idx++] = *p++;
+    }
+    outBuf[idx] = '\0';
+    return *p == '"';
+}
+
+bool parseRiskState(const char* rawText, RiskState& outState) {
+    if (rawText == nullptr) {
+        return false;
+    }
+    char cleaned[32];
+    size_t idx = 0;
+    const char* p = rawText;
+    while (*p != '\0' && isspace(static_cast<unsigned char>(*p))) {
+        ++p;
+    }
+    while (*p != '\0' && !isspace(static_cast<unsigned char>(*p)) && idx + 1 < sizeof(cleaned)) {
+        cleaned[idx++] = static_cast<char>(tolower(static_cast<unsigned char>(*p)));
+        ++p;
+    }
+    cleaned[idx] = '\0';
+
+    if (strcmp(cleaned, "aman") == 0) {
+        outState = RiskState::AMAN;
+        return true;
+    }
+    if (strcmp(cleaned, "rendah") == 0) {
+        outState = RiskState::RENDAH;
+        return true;
+    }
+    if (strcmp(cleaned, "sedang") == 0) {
+        outState = RiskState::SEDANG;
+        return true;
+    }
+    if (strcmp(cleaned, "smoldering") == 0) {
+        outState = RiskState::SMOLDERING;
+        return true;
+    }
+    if (strcmp(cleaned, "extreme") == 0 || strcmp(cleaned, "ekstrem") == 0) {
+        outState = RiskState::EXTREME;
+        return true;
+    }
+    return false;
+}
+
+void handleControlMessage(const char* payload) {
+    char targetDevice[64];
+    if (extractJsonStringField(payload, "device_id", targetDevice, sizeof(targetDevice))) {
+        if (!equalsIgnoreCase(targetDevice, DEVICE_ID) && !equalsIgnoreCase(targetDevice, "ALL")) {
+            Serial.printf("[MQTT] Control ignored (target device_id=%s).\n", targetDevice);
+            return;
+        }
+    }
+
+    char statusText[64];
+    if (!extractJsonStringField(payload, "status", statusText, sizeof(statusText))) {
+        strncpy(statusText, payload, sizeof(statusText) - 1);
+        statusText[sizeof(statusText) - 1] = '\0';
+    }
+
+    RiskState parsedState = RiskState::AMAN;
+    if (parseRiskState(statusText, parsedState)) {
+        targetRiskState.store(static_cast<uint8_t>(parsedState));
+        Serial.printf("[MQTT] Control received -> status='%s'\n", riskStateName(parsedState));
+    } else {
+        Serial.printf("[MQTT] Unknown control status payload: %s\n", payload);
     }
 }
 
 void mqttEventHandler(void* handlerArgs, esp_event_base_t base, int32_t eventId, void* eventData) {
     (void)handlerArgs;
     (void)base;
-    (void)eventData;
+    auto* event = static_cast<esp_mqtt_event_handle_t>(eventData);
 
     switch (static_cast<esp_mqtt_event_id_t>(eventId)) {
-        case MQTT_EVENT_CONNECTED:
+        case MQTT_EVENT_CONNECTED: {
             mqttConnected.store(true);
             Serial.printf("[MQTT] Connected to %s as %s\n", MQTT_BROKER_URI, mqttClientId);
+            int subId = esp_mqtt_client_subscribe(mqttClient, TOPIC_CONTROL, 0);
+            Serial.printf("[MQTT] Subscribed to %s (msg_id=%d)\n", TOPIC_CONTROL, subId);
             break;
+        }
         case MQTT_EVENT_DISCONNECTED:
             mqttConnected.store(false);
             Serial.println("[MQTT] Disconnected from broker.");
             break;
+        case MQTT_EVENT_DATA: {
+            if (event == nullptr || event->topic == nullptr || event->data == nullptr) {
+                break;
+            }
+            const size_t expectedTopicLen = strlen(TOPIC_CONTROL);
+            if (static_cast<size_t>(event->topic_len) != expectedTopicLen ||
+                strncmp(event->topic, TOPIC_CONTROL, expectedTopicLen) != 0) {
+                break;
+            }
+            char payloadBuf[512];
+            int copyLen = event->data_len;
+            if (copyLen < 0) {
+                break;
+            }
+            if (copyLen >= static_cast<int>(sizeof(payloadBuf))) {
+                copyLen = static_cast<int>(sizeof(payloadBuf)) - 1;
+            }
+            memcpy(payloadBuf, event->data, static_cast<size_t>(copyLen));
+            payloadBuf[copyLen] = '\0';
+            handleControlMessage(payloadBuf);
+            break;
+        }
         case MQTT_EVENT_ERROR:
             Serial.println("[MQTT] Transport or broker error.");
             break;
@@ -349,10 +566,12 @@ void setup() {
     Serial.begin(115200);
     delay(300);
 
-    for (const auto& led : leds) {
-        pinMode(led.pin, OUTPUT);
-        digitalWrite(led.pin, LOW);
-    }
+    pinMode(LED_GREEN_PIN, OUTPUT);
+    pinMode(LED_YELLOW_PIN, OUTPUT);
+    pinMode(LED_RED_PIN, OUTPUT);
+    digitalWrite(LED_GREEN_PIN, LOW);
+    digitalWrite(LED_YELLOW_PIN, LOW);
+    digitalWrite(LED_RED_PIN, LOW);
     pinMode(BUZZER_PIN, OUTPUT);
     digitalWrite(BUZZER_PIN, LOW);
 
@@ -375,33 +594,27 @@ void setup() {
 
     unsigned long now = millis();
     lastSensorReadMs = now;
-    lastBuzzerToggleMs = now;
     lastWifiAttemptMs = now;
-    for (auto& led : leds) {
-        led.lastToggleMs = now;
-    }
 
     Serial.println();
-    Serial.println("ESP32 Sensor Monitor + MQTT Telemetry");
+    Serial.println("ESP32 Sensor Monitor + MQTT Telemetry & ML Control");
     Serial.printf("Wi-Fi -> SSID: %s\n", WIFI_SSID);
-    Serial.printf("MQTT  -> Broker: %s | Device: %s | Topic: %s\n",
-                  MQTT_BROKER_URI, DEVICE_ID, TOPIC_TELEMETRY);
-    Serial.printf("Pins -> DHT22: GPIO %u | MQ-2: GPIO %u | Soil: GPIO %u | DS18B20: RX2 (GPIO %u)\n",
+    Serial.printf("MQTT  -> Broker: %s | Device: %s\n", MQTT_BROKER_URI, DEVICE_ID);
+    Serial.printf("MQTT  -> Telemetry: %s | Control: %s\n", TOPIC_TELEMETRY, TOPIC_CONTROL);
+    Serial.printf("Pins  -> DHT22: GPIO %u | MQ-2: GPIO %u | Soil: GPIO %u | DS18B20: RX2 (GPIO %u)\n",
                   DHT_PIN, MQ2_PIN, SOIL_PIN, DS18B20_PIN);
-    Serial.printf("LEDs -> Green: GPIO %u (%lums) | Yellow: GPIO %u (%lums) | Red: GPIO %u (%lums)\n",
-                  LED_GREEN_PIN, LED_GREEN_INTERVAL_MS,
-                  LED_YELLOW_PIN, LED_YELLOW_INTERVAL_MS,
-                  LED_RED_PIN, LED_RED_INTERVAL_MS);
-    Serial.printf("Buzzer -> GPIO %u (%u Hz, %lums on / %lums off)\n",
-                  BUZZER_PIN, BUZZER_FREQ_HZ, BUZZER_ON_MS, BUZZER_OFF_MS);
-    Serial.printf("Soil Calibration -> Dry: %d | Wet: %d\n", DRY_RAW_VALUE, WET_RAW_VALUE);
+    Serial.printf("Out   -> Green: GPIO %u | Yellow: GPIO %u | Red: GPIO %u | Buzzer: GPIO %u (%u Hz)\n",
+                  LED_GREEN_PIN, LED_YELLOW_PIN, LED_RED_PIN, BUZZER_PIN, BUZZER_FREQ_HZ);
+    Serial.printf("Blink -> %lums | Soil Calibration -> Dry: %d | Wet: %d\n",
+                  LED_BLINK_INTERVAL_MS, DRY_RAW_VALUE, WET_RAW_VALUE);
+
+    enterRiskState(RiskState::AMAN, now);
 }
 
 void loop() {
     unsigned long now = millis();
     maintainNetwork(now);
-    updateLeds(now);
-    updateBuzzer(now);
+    applyRiskOutputs(now);
 
     if (now - lastSensorReadMs >= READ_INTERVAL_MS) {
         lastSensorReadMs = now;

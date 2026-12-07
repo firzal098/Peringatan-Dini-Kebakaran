@@ -1,0 +1,41 @@
+{
+    "version":  4,
+    "configurations":  [
+                           {
+                               "includePath":  [
+                                                   "${workspaceFolder}/**",
+                                                   "C:/Users/firza/AppData/Local/Arduino15/packages/esp32/hardware/esp32/3.3.12/cores/esp32",
+                                                   "C:/Users/firza/AppData/Local/Arduino15/packages/esp32/hardware/esp32/3.3.12/variants/esp32",
+                                                   "C:/Users/firza/AppData/Local/Arduino15/packages/esp32/tools/esp32-libs/3.3.12/dio_qspi/include",
+                                                   "C:/Users/firza/AppData/Local/Arduino15/packages/esp32/tools/esp32-libs/3.3.12/include/**",
+                                                   "C:/Users/firza/AppData/Local/Arduino15/packages/esp32/hardware/esp32/3.3.12/libraries/**",
+                                                   "C:/Users/firza/Documents/Arduino/libraries/**"
+                                               ],
+                               "name":  "esp32:esp32:esp32",
+                               "intelliSenseMode":  "gcc-x86",
+                               "forcedInclude":  [
+                                                     "C:/Users/firza/AppData/Local/Arduino15/packages/esp32/hardware/esp32/3.3.12/cores/esp32/Arduino.h"
+                                                 ],
+                               "cppStandard":  "gnu++20",
+                               "defines":  [
+                                               "F_CPU=240000000L",
+                                               "ARDUINO=10607",
+                                               "ARDUINO_ESP32_DEV",
+                                               "ARDUINO_ARCH_ESP32",
+                                               "ARDUINO_BOARD=\"ESP32_DEV\"",
+                                               "ARDUINO_VARIANT=\"esp32\"",
+                                               "ESP32=ESP32",
+                                               "CORE_DEBUG_LEVEL=0",
+                                               "ARDUINO_RUNNING_CORE=1",
+                                               "ARDUINO_EVENT_RUNNING_CORE=1",
+                                               "ESP_PLATFORM",
+                                               "ESP32_ARDUINO_LIB_BUILDER",
+                                               "IDF_VER=\"v5.5.5\"",
+                                               "MBEDTLS_CONFIG_FILE=\"mbedtls/esp_config.h\"",
+                                               "MD5_ENABLED=1"
+                                           ],
+                               "cStandard":  "gnu17",
+                               "compilerPath":  "C:/Users/firza/AppData/Local/Arduino15/packages/esp32/tools/esp-x32/2601/bin/xtensa-esp32-elf-g++.exe"
+                           }
+                       ]
+}

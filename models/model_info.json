@@ -1,0 +1,91 @@
+{
+  "model_name": "ExtraTrees",
+  "best_params": {
+    "model__max_depth": null,
+    "model__n_estimators": 50
+  },
+  "features": [
+    "air_temp_c",
+    "air_humidity_pct",
+    "soil_temp_c",
+    "soil_moisture_pct",
+    "mq2_level_pct"
+  ],
+  "classes": [
+    "aman",
+    "extreme",
+    "rendah",
+    "sedang",
+    "smoldering"
+  ],
+  "trained_at": "2026-12-07T13:39:13+00:00",
+  "test_macro_f1": 1.0,
+  "test_accuracy": 1.0,
+  "test_precision_macro": 1.0,
+  "test_recall_macro": 1.0,
+  "best_cv_score": 1.0,
+  "best_ood_f1": 0.9492,
+  "best_ood_acc": 0.95,
+  "candidates_tested": [
+    "RandomForest",
+    "DecisionTree",
+    "ExtraTrees",
+    "GradientBoosting",
+    "KNeighbors",
+    "SVC",
+    "MLP"
+  ],
+  "candidates_summary": [
+    {
+      "model": "ExtraTrees",
+      "best_cv_macro_f1_train": 1.0,
+      "ood_100_acc": 0.95,
+      "ood_100_macro_f1": 0.9492,
+      "tuning_time_sec": 5.7
+    },
+    {
+      "model": "SVC",
+      "best_cv_macro_f1_train": 1.0,
+      "ood_100_acc": 0.89,
+      "ood_100_macro_f1": 0.8833,
+      "tuning_time_sec": 0.59
+    },
+    {
+      "model": "RandomForest",
+      "best_cv_macro_f1_train": 1.0,
+      "ood_100_acc": 0.73,
+      "ood_100_macro_f1": 0.7049,
+      "tuning_time_sec": 28.39
+    },
+    {
+      "model": "GradientBoosting",
+      "best_cv_macro_f1_train": 1.0,
+      "ood_100_acc": 0.71,
+      "ood_100_macro_f1": 0.6895,
+      "tuning_time_sec": 7.82
+    },
+    {
+      "model": "DecisionTree",
+      "best_cv_macro_f1_train": 1.0,
+      "ood_100_acc": 0.7,
+      "ood_100_macro_f1": 0.6356,
+      "tuning_time_sec": 1.37
+    },
+    {
+      "model": "MLP",
+      "best_cv_macro_f1_train": 0.9986,
+      "ood_100_acc": 0.96,
+      "ood_100_macro_f1": 0.9596,
+      "tuning_time_sec": 6.62
+    },
+    {
+      "model": "KNeighbors",
+      "best_cv_macro_f1_train": 0.9986,
+      "ood_100_acc": 0.91,
+      "ood_100_macro_f1": 0.9052,
+      "tuning_time_sec": 0.26
+    }
+  ],
+  "sklearn_version": "1.9.1",
+  "random_state": 42
+}

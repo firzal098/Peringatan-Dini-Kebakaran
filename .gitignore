@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 .clangd
 .vscode/
+.env
+*.key
+.streamlit/secrets.toml

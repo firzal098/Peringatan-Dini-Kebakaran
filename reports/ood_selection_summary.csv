@@ -1,8 +1,8 @@
 Keterangan,Model,Best CV Macro F1 (Train),OOD 100 Acc,OOD 100 Macro F1,Waktu Tuning (detik)
-"sintetis, dipakai untuk seleksi model (bukan data test)",ExtraTrees,1.0,0.95,0.9492,5.7
-"sintetis, dipakai untuk seleksi model (bukan data test)",SVC,1.0,0.89,0.8833,0.59
-"sintetis, dipakai untuk seleksi model (bukan data test)",RandomForest,1.0,0.73,0.7049,28.39
-"sintetis, dipakai untuk seleksi model (bukan data test)",GradientBoosting,1.0,0.71,0.6895,7.82
-"sintetis, dipakai untuk seleksi model (bukan data test)",DecisionTree,1.0,0.7,0.6356,1.37
-"sintetis, dipakai untuk seleksi model (bukan data test)",MLP,0.9986,0.96,0.9596,6.62
-"sintetis, dipakai untuk seleksi model (bukan data test)",KNeighbors,0.9986,0.91,0.9052,0.26
+"sintetis, dipakai untuk seleksi model (bukan data test)",KNeighbors,1.0,0.89,0.8833,0.22
+"sintetis, dipakai untuk seleksi model (bukan data test)",SVC,1.0,0.89,0.881,0.52
+"sintetis, dipakai untuk seleksi model (bukan data test)",ExtraTrees,1.0,0.87,0.8591,2.14
+"sintetis, dipakai untuk seleksi model (bukan data test)",RandomForest,0.999,0.84,0.8095,11.14
+"sintetis, dipakai untuk seleksi model (bukan data test)",GradientBoosting,0.999,0.76,0.7044,7.52
+"sintetis, dipakai untuk seleksi model (bukan data test)",MLP,0.9979,0.91,0.9052,5.95
+"sintetis, dipakai untuk seleksi model (bukan data test)",DecisionTree,0.9958,0.87,0.8659,0.48

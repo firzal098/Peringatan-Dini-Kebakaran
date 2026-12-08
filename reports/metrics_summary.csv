@@ -1,2 +1,2 @@
 Evaluasi_Dataset,Model,Accuracy,Precision_Macro,Recall_Macro,F1_Macro,Jumlah_Sampel
-"Data Test (Real Sensor, Terpisah dari Training)",KNeighbors,1.0,1.0,1.0,1.0,214
+"Data Test (Real Sensor, Terpisah dari Training)",ExtraTrees,1.0,1.0,1.0,1.0,224
